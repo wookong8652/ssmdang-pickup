@@ -65,9 +65,8 @@ export default function Home() {
   const [message, setMessage] = useState("");
   const [myOrder, setMyOrder] = useState<QueueInfo | null>(null);
 
-  const [searchNumber, setSearchNumber] = useState("");
   const [searchName, setSearchName] = useState("");
-  const [searchResult, setSearchResult] = useState<QueueInfo | null>(null);
+  const [searchResults, setSearchResults] = useState<QueueInfo[]>([]);
 
   const [paymentStep, setPaymentStep] = useState<PaymentStep>("order");
   const [paymentMethod, setPaymentMethod] = useState("card");
@@ -306,91 +305,96 @@ export default function Home() {
   };
 
   const searchOrder = async () => {
-    const number = Number(searchNumber);
     const name = searchName.trim();
-
-    if (!Number.isInteger(number) || number <= 0) {
-      setMessage("올바른 대기 번호를 입력해 주세요.");
-      return;
-    }
 
     if (!name) {
       setMessage("예약할 때 입력한 고객 이름을 입력해 주세요.");
+      setSearchResults([]);
       return;
     }
 
     setSearching(true);
-    setSearchResult(null);
+    setSearchResults([]);
     setMessage("");
 
     const { data, error } = await supabase
       .from("waiting_orders")
       .select("id, queue_number, customer_name, status, order_date")
-      .eq("queue_number", number)
       .eq("customer_name", name)
       .eq("order_date", getToday())
-      .maybeSingle();
+      .order("queue_number", { ascending: false });
 
-    if (error || !data) {
-      setMessage("일치하는 예약을 찾을 수 없습니다. 이름과 대기 번호를 확인해 주세요.");
+    if (error) {
+      setMessage("예약 조회 중 오류가 발생했습니다: " + error.message);
+      setSearching(false);
+      return;
+    }
+
+    if (!data || data.length === 0) {
+      setMessage("오늘 해당 이름으로 접수된 예약이 없습니다. 이름을 확인해 주세요.");
       setSearching(false);
       return;
     }
 
     try {
-      const [ahead, reservationResult, breadResult] = await Promise.all([
-        data.status === "completed"
-          ? Promise.resolve(0)
-          : getAheadCount(data.queue_number, data.order_date),
+      const { data: breadData, error: breadError } = await supabase
+        .from("breads")
+        .select("id, name, emoji");
 
-        supabase
-          .from("reservations")
-          .select("bread_id, quantity, unit_price")
-          .eq("waiting_order_id", data.id),
-
-        supabase
-          .from("breads")
-          .select("id, name, emoji"),
-      ]);
-
-      if (reservationResult.error) {
-        throw new Error(reservationResult.error.message);
+      if (breadError) {
+        throw new Error(breadError.message);
       }
 
-      if (breadResult.error) {
-        throw new Error(breadResult.error.message);
-      }
+      const results: QueueInfo[] = await Promise.all(
+        data.map(async (order) => {
+          const [ahead, reservationResult] = await Promise.all([
+            order.status === "completed"
+              ? Promise.resolve(0)
+              : getAheadCount(order.queue_number, order.order_date),
+            supabase
+              .from("reservations")
+              .select("bread_id, quantity, unit_price")
+              .eq("waiting_order_id", order.id),
+          ]);
 
-      const items: ReservedBread[] = (reservationResult.data || []).map(
-        (reservation) => {
-          const bread = (breadResult.data || []).find(
-            (item) => item.id === reservation.bread_id
+          if (reservationResult.error) {
+            throw new Error(reservationResult.error.message);
+          }
+
+          const items: ReservedBread[] = (reservationResult.data || []).map(
+            (reservation) => {
+              const bread = (breadData || []).find(
+                (item) => item.id === reservation.bread_id
+              );
+
+              return {
+                bread_id: reservation.bread_id,
+                quantity: reservation.quantity,
+                unit_price: Number(reservation.unit_price) || 0,
+                name: bread?.name || "상품 정보 없음",
+                emoji: bread?.emoji || "🥐",
+              };
+            }
+          );
+
+          const total = items.reduce(
+            (sum, item) => sum + item.quantity * item.unit_price,
+            0
           );
 
           return {
-            bread_id: reservation.bread_id,
-            quantity: reservation.quantity,
-            unit_price: Number(reservation.unit_price) || 0,
-            name: bread?.name || "상품 정보 없음",
-            emoji: bread?.emoji || "🥐",
+            orderId: order.id,
+            queueNumber: order.queue_number,
+            customerName: order.customer_name,
+            status: order.status,
+            ahead,
+            total,
+            items,
           };
-        }
+        })
       );
 
-      const total = items.reduce(
-        (sum, item) => sum + item.quantity * item.unit_price,
-        0
-      );
-
-      setSearchResult({
-        orderId: data.id,
-        queueNumber: data.queue_number,
-        customerName: data.customer_name,
-        status: data.status,
-        ahead,
-        total,
-        items,
-      });
+      setSearchResults(results);
     } catch (e) {
       setMessage(
         e instanceof Error ? e.message : "예약 정보를 조회하지 못했습니다."
@@ -838,66 +842,77 @@ export default function Home() {
         )}
 
         <section className="mt-10 rounded-2xl border border-[#eadfd2] bg-white p-6">
-          <h3 className="text-xl font-black">내 대기 번호 조회</h3>
+          <h3 className="text-xl font-black">이름으로 예약 현황 조회</h3>
 
           <p className="mt-2 text-sm text-gray-500">
-            예약 시 입력한 이름과 대기 번호를 입력하세요.
+            예약할 때 입력한 이름만 입력하면 오늘 접수된 예약을 모두 확인할 수 있습니다.
           </p>
 
-          <div className="mt-5 space-y-3">
+          <div className="mt-5 flex gap-2">
             <input
               value={searchName}
               onChange={(e) => setSearchName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") searchOrder();
+              }}
               placeholder="예약자 이름"
               maxLength={30}
-              className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#a16b43]"
+              className="min-w-0 flex-1 rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#a16b43]"
             />
 
-            <div className="flex gap-2">
-              <input
-                type="number"
-                min="1"
-                value={searchNumber}
-                onChange={(e) => setSearchNumber(e.target.value)}
-                placeholder="대기 번호"
-                className="min-w-0 flex-1 rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#a16b43]"
-              />
-
-              <button
-                onClick={searchOrder}
-                disabled={searching}
-                className="rounded-xl bg-[#493326] px-5 py-3 font-bold text-white disabled:opacity-50"
-              >
-                {searching ? "조회 중" : "조회"}
-              </button>
-            </div>
+            <button
+              onClick={searchOrder}
+              disabled={searching}
+              className="rounded-xl bg-[#493326] px-5 py-3 font-bold text-white disabled:opacity-50"
+            >
+              {searching ? "조회 중" : "조회"}
+            </button>
           </div>
 
-          {searchResult && (
-            <div className="mt-5 rounded-xl bg-[#faf8f4] p-5">
-              <p className="font-bold">
-                {searchResult.customerName} 고객님의 예약
+          <p className="mt-3 text-xs text-gray-400">
+            동명이인의 예약이 있으면 같은 이름으로 접수된 예약이 함께 표시됩니다.
+          </p>
+
+          {searchResults.length > 0 && (
+            <div className="mt-5 space-y-5">
+              <p className="text-sm font-bold text-gray-600">
+                오늘 조회된 예약 {searchResults.length}건
               </p>
 
-              {searchResult.status === "called" && (
-                <div className="mt-3 rounded-xl bg-amber-100 p-4 text-center">
-                  <p className="font-black text-amber-900">
-                    📢 픽업 차례입니다!
-                  </p>
+              {searchResults.map((order) => (
+                <div
+                  key={order.orderId}
+                  className="rounded-xl bg-[#faf8f4] p-5"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="font-bold">
+                      {order.customerName} 고객님의 예약
+                    </p>
+                    <span className="rounded-full bg-white px-3 py-1 text-xs font-bold text-[#493326]">
+                      대기 {order.queueNumber}번
+                    </span>
+                  </div>
 
-                  <p className="mt-1 text-sm text-amber-800">
-                    직원에게 대기 번호를 보여주세요.
-                  </p>
+                  {order.status === "called" && (
+                    <div className="mt-3 rounded-xl bg-amber-100 p-4 text-center">
+                      <p className="font-black text-amber-900">
+                        📢 픽업 차례입니다!
+                      </p>
+                      <p className="mt-1 text-sm text-amber-800">
+                        직원에게 대기 번호를 보여주세요.
+                      </p>
+                    </div>
+                  )}
+
+                  {order.status === "completed" && (
+                    <div className="mt-3 rounded-xl bg-green-100 p-4 text-center font-bold text-green-800">
+                      수령이 완료된 주문입니다.
+                    </div>
+                  )}
+
+                  {renderOrderDetails(order)}
                 </div>
-              )}
-
-              {searchResult.status === "completed" && (
-                <div className="mt-3 rounded-xl bg-green-100 p-4 text-center font-bold text-green-800">
-                  수령이 완료된 주문입니다.
-                </div>
-              )}
-
-              {renderOrderDetails(searchResult)}
+              ))}
             </div>
           )}
         </section>
