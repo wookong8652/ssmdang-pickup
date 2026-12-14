@@ -39,6 +39,8 @@ type QueueInfo = {
   items: ReservedBread[];
 };
 
+type PaymentStep = "order" | "payment";
+
 const getToday = () =>
   new Date().toLocaleDateString("sv-SE", {
     timeZone: "Asia/Seoul",
@@ -55,15 +57,20 @@ export default function Home() {
   const [breads, setBreads] = useState<Bread[]>([]);
   const [quantities, setQuantities] = useState<Record<number, number>>({});
   const [customerName, setCustomerName] = useState("");
+
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [searching, setSearching] = useState(false);
+
   const [message, setMessage] = useState("");
   const [myOrder, setMyOrder] = useState<QueueInfo | null>(null);
 
   const [searchNumber, setSearchNumber] = useState("");
   const [searchName, setSearchName] = useState("");
   const [searchResult, setSearchResult] = useState<QueueInfo | null>(null);
+
+  const [paymentStep, setPaymentStep] = useState<PaymentStep>("order");
+  const [paymentMethod, setPaymentMethod] = useState("card");
 
   const loadBreads = async () => {
     setLoading(true);
@@ -168,7 +175,8 @@ export default function Home() {
     return count || 0;
   };
 
-  const createOrder = async () => {
+  // 1단계: 주문 내용을 확인하고 결제 화면으로 이동
+  const goToPayment = () => {
     const trimmedName = customerName.trim();
 
     if (!trimmedName) {
@@ -181,6 +189,26 @@ export default function Home() {
       return;
     }
 
+    if (selectedItems.some((bread) => quantities[bread.id] > bread.stock)) {
+      setMessage("재고 수량이 변경되었습니다. 재고를 새로고침해 주세요.");
+      return;
+    }
+
+    setMessage("");
+    setPaymentStep("payment");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  // 2단계: 모의 결제 완료 후 실제 예약 RPC 실행
+  const completeMockPayment = async () => {
+    const trimmedName = customerName.trim();
+
+    if (!trimmedName || selectedItems.length === 0) {
+      setMessage("예약 정보를 다시 확인해 주세요.");
+      setPaymentStep("order");
+      return;
+    }
+
     setSubmitting(true);
     setMessage("");
 
@@ -189,6 +217,7 @@ export default function Home() {
       quantity: quantities[bread.id],
     }));
 
+    // 실제 결제는 하지 않고 결제 완료 과정을 시연합니다.
     const { data, error } = await supabase.rpc("create_waiting_order", {
       p_channel: "mobile",
       p_customer_name: trimmedName,
@@ -196,7 +225,7 @@ export default function Home() {
     });
 
     if (error) {
-      setMessage("예약 실패: " + error.message);
+      setMessage("예약 처리에 실패했습니다: " + error.message);
       await loadBreads();
       setSubmitting(false);
       return;
@@ -233,9 +262,11 @@ export default function Home() {
 
       setQuantities({});
       setCustomerName("");
-      setMessage("예약이 정상적으로 접수되었습니다!");
+      setPaymentStep("order");
+      setMessage("모의 결제가 완료되고 예약이 정상적으로 접수되었습니다!");
 
       await loadBreads();
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (e) {
       setMessage(
         e instanceof Error
@@ -245,6 +276,11 @@ export default function Home() {
     }
 
     setSubmitting(false);
+  };
+
+  const cancelPayment = () => {
+    setPaymentStep("order");
+    setMessage("결제 화면에서 돌아왔습니다. 주문 내용을 수정할 수 있습니다.");
   };
 
   const searchOrder = async () => {
@@ -365,6 +401,7 @@ export default function Home() {
       setMyOrder((prev) =>
         prev ? { ...prev, status: data.status, ahead } : prev
       );
+
       setMessage("대기 상태를 새로고침했습니다.");
     } catch (e) {
       setMessage(
@@ -382,6 +419,7 @@ export default function Home() {
             {order.queueNumber}번
           </p>
         </div>
+
         <div className="rounded-xl bg-white p-4">
           <p className="text-sm text-gray-500">내 앞 대기 인원</p>
           <p className="mt-1 text-3xl font-black text-[#a16b43]">
@@ -392,11 +430,14 @@ export default function Home() {
 
       <div className="rounded-xl bg-white p-4">
         <p className="text-sm text-gray-500">현재 진행 상태</p>
-        <p className="mt-1 text-xl font-black">{statusLabel(order.status)}</p>
+        <p className="mt-1 text-xl font-black">
+          {statusLabel(order.status)}
+        </p>
       </div>
 
       <div className="rounded-xl bg-white p-4">
         <p className="font-bold">예약 상품</p>
+
         <div className="mt-3 space-y-2">
           {order.items.map((item) => (
             <div
@@ -406,12 +447,14 @@ export default function Home() {
               <span>
                 {item.emoji} {item.name} × {item.quantity}
               </span>
+
               <strong>
                 {(item.unit_price * item.quantity).toLocaleString()}원
               </strong>
             </div>
           ))}
         </div>
+
         <div className="mt-3 flex justify-between border-t pt-3">
           <span className="text-gray-500">총 상품 금액</span>
           <strong>{order.total.toLocaleString()}원</strong>
@@ -430,6 +473,7 @@ export default function Home() {
             </p>
             <h1 className="mt-1 text-2xl font-black">성심당 픽업</h1>
           </div>
+
           <span className="rounded-full bg-white/10 px-4 py-2 text-sm">
             모바일 예약
           </span>
@@ -441,11 +485,13 @@ export default function Home() {
           <p className="mb-2 text-sm font-bold text-[#a16b43]">
             SMART BAKERY PICKUP
           </p>
+
           <h2 className="text-3xl font-black leading-tight md:text-4xl">
             기다림은 줄이고,
             <br />
             맛있는 빵은 미리 예약하세요.
           </h2>
+
           <p className="mt-4 text-sm text-gray-500">
             원하는 빵을 선택하고 대기 번호를 발급받으세요.
             <br />
@@ -458,6 +504,7 @@ export default function Home() {
             <p className="font-bold text-green-800">
               예약이 완료되었습니다!
             </p>
+
             <p className="mt-1 text-sm text-gray-600">
               {myOrder.customerName} 고객님
             </p>
@@ -489,7 +536,7 @@ export default function Home() {
             </button>
 
             <p className="mt-3 text-center text-xs text-gray-500">
-              결제는 매장 수령 시 진행됩니다.
+              모의 선결제 완료 상태입니다. 실제 결제는 발생하지 않았습니다.
             </p>
           </div>
         )}
@@ -500,136 +547,264 @@ export default function Home() {
           </div>
         )}
 
-        <div className="mb-5 flex items-center justify-between">
-          <div>
-            <h3 className="text-xl font-black">오늘의 판매 빵</h3>
-            <p className="mt-1 text-sm text-gray-500">
-              남은 수량을 확인하고 예약하세요.
-            </p>
-          </div>
-          <button
-            onClick={loadBreads}
-            disabled={loading}
-            className="rounded-lg border border-[#d9c9b8] px-4 py-2 text-sm hover:bg-white disabled:opacity-50"
-          >
-            재고 새로고침
-          </button>
-        </div>
+        {paymentStep === "order" ? (
+          <>
+            <div className="mb-5 flex items-center justify-between">
+              <div>
+                <h3 className="text-xl font-black">오늘의 판매 빵</h3>
+                <p className="mt-1 text-sm text-gray-500">
+                  남은 수량을 확인하고 예약하세요.
+                </p>
+              </div>
 
-        {loading ? (
-          <div className="rounded-2xl bg-white p-12 text-center text-gray-500">
-            빵 정보를 불러오는 중입니다...
-          </div>
-        ) : (
-          <div className="grid gap-4 sm:grid-cols-2">
-            {breads.map((bread) => {
-              const quantity = quantities[bread.id] || 0;
-              const soldOut = bread.stock <= 0;
+              <button
+                onClick={loadBreads}
+                disabled={loading}
+                className="rounded-lg border border-[#d9c9b8] px-4 py-2 text-sm hover:bg-white disabled:opacity-50"
+              >
+                재고 새로고침
+              </button>
+            </div>
 
-              return (
-                <article
-                  key={bread.id}
-                  className="rounded-2xl border border-[#eee5db] bg-white p-5 shadow-sm"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-4">
-                      <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-[#f8f1e8] text-4xl">
-                        {bread.emoji}
-                      </div>
-                      <div>
-                        <h4 className="text-lg font-black">{bread.name}</h4>
-                        <p className="mt-1 text-sm text-gray-500">
-                          {bread.description}
-                        </p>
-                        <p className="mt-2 font-bold">
-                          {bread.price.toLocaleString()}원
-                        </p>
-                      </div>
-                    </div>
+            {loading ? (
+              <div className="rounded-2xl bg-white p-12 text-center text-gray-500">
+                빵 정보를 불러오는 중입니다...
+              </div>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2">
+                {breads.map((bread) => {
+                  const quantity = quantities[bread.id] || 0;
+                  const soldOut = bread.stock <= 0;
 
-                    <span
-                      className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold ${
-                        soldOut
-                          ? "bg-red-100 text-red-600"
-                          : bread.stock <= 5
-                            ? "bg-orange-100 text-orange-700"
-                            : "bg-green-100 text-green-700"
-                      }`}
+                  return (
+                    <article
+                      key={bread.id}
+                      className="rounded-2xl border border-[#eee5db] bg-white p-5 shadow-sm"
                     >
-                      {soldOut ? "품절" : `잔여 ${bread.stock}개`}
-                    </span>
-                  </div>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-4">
+                          <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-[#f8f1e8] text-4xl">
+                            {bread.emoji}
+                          </div>
 
-                  <div className="mt-5 flex items-center justify-between border-t border-gray-100 pt-4">
-                    <span className="text-sm text-gray-500">예약 수량</span>
+                          <div>
+                            <h4 className="text-lg font-black">
+                              {bread.name}
+                            </h4>
 
-                    <div className="flex items-center gap-4">
-                      <button
-                        onClick={() => changeQuantity(bread.id, -1)}
-                        disabled={soldOut || quantity === 0}
-                        className="h-9 w-9 rounded-full border disabled:opacity-30"
-                      >
-                        -
-                      </button>
+                            <p className="mt-1 text-sm text-gray-500">
+                              {bread.description}
+                            </p>
 
-                      <span className="w-5 text-center font-bold">
-                        {quantity}
+                            <p className="mt-2 font-bold">
+                              {bread.price.toLocaleString()}원
+                            </p>
+                          </div>
+                        </div>
+
+                        <span
+                          className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold ${
+                            soldOut
+                              ? "bg-red-100 text-red-600"
+                              : bread.stock <= 5
+                                ? "bg-orange-100 text-orange-700"
+                                : "bg-green-100 text-green-700"
+                          }`}
+                        >
+                          {soldOut ? "품절" : `잔여 ${bread.stock}개`}
+                        </span>
+                      </div>
+
+                      <div className="mt-5 flex items-center justify-between border-t border-gray-100 pt-4">
+                        <span className="text-sm text-gray-500">
+                          예약 수량
+                        </span>
+
+                        <div className="flex items-center gap-4">
+                          <button
+                            onClick={() => changeQuantity(bread.id, -1)}
+                            disabled={soldOut || quantity === 0}
+                            className="h-9 w-9 rounded-full border disabled:opacity-30"
+                          >
+                            -
+                          </button>
+
+                          <span className="w-5 text-center font-bold">
+                            {quantity}
+                          </span>
+
+                          <button
+                            onClick={() => changeQuantity(bread.id, 1)}
+                            disabled={soldOut || quantity >= bread.stock}
+                            className="h-9 w-9 rounded-full border disabled:opacity-30"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+
+            <section className="mt-8 rounded-2xl border border-[#eadfd2] bg-white p-6 shadow-sm">
+              <h3 className="text-xl font-black">예약 정보</h3>
+
+              <label className="mt-5 block text-sm font-bold">
+                고객 이름
+              </label>
+
+              <input
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+                placeholder="이름을 입력해 주세요."
+                maxLength={30}
+                className="mt-2 w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#a16b43]"
+              />
+
+              <div className="mt-6 flex justify-between text-sm">
+                <span className="text-gray-500">선택한 빵 수량</span>
+                <strong>{totalQuantity}개</strong>
+              </div>
+
+              <div className="mt-3 flex justify-between">
+                <span className="text-gray-500">예약 상품 금액</span>
+                <strong className="text-xl">
+                  {totalPrice.toLocaleString()}원
+                </strong>
+              </div>
+
+              <button
+                onClick={goToPayment}
+                disabled={loading || submitting || totalQuantity === 0}
+                className="mt-6 w-full rounded-xl bg-[#493326] py-4 font-bold text-white transition hover:bg-[#654735] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                주문 확인 및 결제하기
+              </button>
+
+              <p className="mt-3 text-center text-xs text-gray-400">
+                주문 확인 후 모의 결제 단계를 진행합니다.
+              </p>
+            </section>
+          </>
+        ) : (
+          <section className="mx-auto max-w-xl rounded-2xl border border-[#eadfd2] bg-white p-6 shadow-sm">
+            <div className="text-center">
+              <p className="text-sm font-bold tracking-widest text-[#a16b43]">
+                ORDER PAYMENT
+              </p>
+
+              <h3 className="mt-2 text-2xl font-black">
+                주문 및 결제 확인
+              </h3>
+
+              <p className="mt-2 text-sm text-gray-500">
+                예약 내용을 확인하고 결제 절차를 진행해 주세요.
+              </p>
+            </div>
+
+            <div className="mt-6 rounded-xl bg-[#faf8f4] p-5">
+              <p className="font-bold">주문자 정보</p>
+              <p className="mt-2 text-sm text-gray-600">
+                {customerName} 고객님
+              </p>
+
+              <div className="mt-5 border-t border-[#e8ded3] pt-4">
+                <p className="font-bold">주문 상품</p>
+
+                <div className="mt-3 space-y-3">
+                  {selectedItems.map((bread) => (
+                    <div
+                      key={bread.id}
+                      className="flex items-center justify-between gap-3 text-sm"
+                    >
+                      <span>
+                        {bread.emoji} {bread.name} × {quantities[bread.id]}
                       </span>
 
-                      <button
-                        onClick={() => changeQuantity(bread.id, 1)}
-                        disabled={soldOut || quantity >= bread.stock}
-                        className="h-9 w-9 rounded-full border disabled:opacity-30"
-                      >
-                        +
-                      </button>
+                      <strong>
+                        {(
+                          bread.price * quantities[bread.id]
+                        ).toLocaleString()}
+                        원
+                      </strong>
                     </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="mt-5 flex justify-between border-t border-[#e8ded3] pt-4">
+                <span className="font-bold">최종 결제 금액</span>
+                <strong className="text-2xl text-[#a16b43]">
+                  {totalPrice.toLocaleString()}원
+                </strong>
+              </div>
+            </div>
+
+            <div className="mt-6">
+              <h4 className="font-bold">결제 수단 선택</h4>
+
+              <div className="mt-3 grid grid-cols-2 gap-3">
+                <button
+                  onClick={() => setPaymentMethod("card")}
+                  className={`rounded-xl border p-4 text-sm font-bold ${
+                    paymentMethod === "card"
+                      ? "border-[#493326] bg-[#f8f1e8] text-[#493326]"
+                      : "border-gray-200"
+                  }`}
+                >
+                  💳 카드 결제
+                </button>
+
+                <button
+                  onClick={() => setPaymentMethod("simple")}
+                  className={`rounded-xl border p-4 text-sm font-bold ${
+                    paymentMethod === "simple"
+                      ? "border-[#493326] bg-[#f8f1e8] text-[#493326]"
+                      : "border-gray-200"
+                  }`}
+                >
+                  📱 간편 결제
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4">
+              <p className="font-bold text-amber-900">
+                모의 결제 안내
+              </p>
+
+              <p className="mt-2 text-sm leading-6 text-amber-800">
+                현재는 서비스 시연을 위한 결제 절차입니다.
+                실제 카드 승인이나 계좌 출금은 발생하지 않습니다.
+                아래 버튼을 누르면 결제 완료로 처리하고 예약을 확정합니다.
+              </p>
+            </div>
+
+            <button
+              onClick={completeMockPayment}
+              disabled={submitting}
+              className="mt-6 w-full rounded-xl bg-[#493326] py-4 font-bold text-white transition hover:bg-[#654735] disabled:opacity-50"
+            >
+              {submitting
+                ? "예약 확정 처리 중..."
+                : `모의 결제 완료하고 예약하기 · ${totalPrice.toLocaleString()}원`}
+            </button>
+
+            <button
+              onClick={cancelPayment}
+              disabled={submitting}
+              className="mt-3 w-full rounded-xl border border-gray-200 py-3 font-bold text-gray-600 disabled:opacity-50"
+            >
+              이전 화면으로 돌아가기
+            </button>
+          </section>
         )}
-
-        <section className="mt-8 rounded-2xl border border-[#eadfd2] bg-white p-6 shadow-sm">
-          <h3 className="text-xl font-black">예약 정보</h3>
-
-          <label className="mt-5 block text-sm font-bold">고객 이름</label>
-          <input
-            value={customerName}
-            onChange={(e) => setCustomerName(e.target.value)}
-            placeholder="이름을 입력해 주세요."
-            maxLength={30}
-            className="mt-2 w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#a16b43]"
-          />
-
-          <div className="mt-6 flex justify-between text-sm">
-            <span className="text-gray-500">선택한 빵 수량</span>
-            <strong>{totalQuantity}개</strong>
-          </div>
-
-          <div className="mt-3 flex justify-between">
-            <span className="text-gray-500">예약 상품 금액</span>
-            <strong className="text-xl">
-              {totalPrice.toLocaleString()}원
-            </strong>
-          </div>
-
-          <button
-            onClick={createOrder}
-            disabled={loading || submitting || totalQuantity === 0}
-            className="mt-6 w-full rounded-xl bg-[#493326] py-4 font-bold text-white transition hover:bg-[#654735] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {submitting ? "예약 처리 중..." : "예약하고 대기 번호 받기"}
-          </button>
-
-          <p className="mt-3 text-center text-xs text-gray-400">
-            결제는 구현하지 않으며 매장에서 수령할 때 진행합니다.
-          </p>
-        </section>
 
         <section className="mt-10 rounded-2xl border border-[#eadfd2] bg-white p-6">
           <h3 className="text-xl font-black">내 대기 번호 조회</h3>
+
           <p className="mt-2 text-sm text-gray-500">
             예약 시 입력한 이름과 대기 번호를 입력하세요.
           </p>
@@ -674,6 +849,7 @@ export default function Home() {
                   <p className="font-black text-amber-900">
                     📢 픽업 차례입니다!
                   </p>
+
                   <p className="mt-1 text-sm text-amber-800">
                     직원에게 대기 번호를 보여주세요.
                   </p>
