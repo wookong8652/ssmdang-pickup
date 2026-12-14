@@ -140,8 +140,19 @@ export default function Home() {
 
     setQuantities((prev) => {
       const current = prev[breadId] || 0;
-      const next = Math.max(0, Math.min(bread.stock, current + amount));
+      const currentTotal = Object.values(prev).reduce(
+        (sum, quantity) => sum + quantity,
+        0
+      );
 
+      // 온라인 예약은 빵 종류와 관계없이 총 5개까지만 선택 가능
+      if (amount > 0 && currentTotal >= 5) {
+        setMessage("온라인 예약은 1회 주문당 총 5개까지만 구매할 수 있습니다.");
+        return prev;
+      }
+
+      const next = Math.max(0, Math.min(bread.stock, current + amount));
+      setMessage("");
       return { ...prev, [breadId]: next };
     });
   };
@@ -189,6 +200,11 @@ export default function Home() {
       return;
     }
 
+    if (totalQuantity > 5) {
+      setMessage("온라인 예약은 1회 주문당 총 5개까지만 구매할 수 있습니다.");
+      return;
+    }
+
     if (selectedItems.some((bread) => quantities[bread.id] > bread.stock)) {
       setMessage("재고 수량이 변경되었습니다. 재고를 새로고침해 주세요.");
       return;
@@ -205,6 +221,12 @@ export default function Home() {
 
     if (!trimmedName || selectedItems.length === 0) {
       setMessage("예약 정보를 다시 확인해 주세요.");
+      setPaymentStep("order");
+      return;
+    }
+
+    if (totalQuantity > 5) {
+      setMessage("온라인 예약은 1회 주문당 총 5개까지만 구매할 수 있습니다.");
       setPaymentStep("order");
       return;
     }
@@ -635,7 +657,7 @@ export default function Home() {
 
                           <button
                             onClick={() => changeQuantity(bread.id, 1)}
-                            disabled={soldOut || quantity >= bread.stock}
+                            disabled={soldOut || quantity >= bread.stock || totalQuantity >= 5}
                             className="h-9 w-9 rounded-full border disabled:opacity-30"
                           >
                             +
@@ -663,7 +685,20 @@ export default function Home() {
                 className="mt-2 w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[#a16b43]"
               />
 
-              <div className="mt-6 flex justify-between text-sm">
+              <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                <p className="text-sm font-bold text-amber-900">
+                  온라인 예약 구매 제한
+                </p>
+                <p className="mt-1 text-xs leading-5 text-amber-800">
+                  빵 종류와 관계없이 1회 주문당 최대 5개까지 구매할 수 있습니다.
+                </p>
+                <div className="mt-2 flex justify-between text-sm font-bold text-amber-900">
+                  <span>현재 선택 수량</span>
+                  <span>{totalQuantity} / 5개</span>
+                </div>
+              </div>
+
+              <div className="mt-4 flex justify-between text-sm">
                 <span className="text-gray-500">선택한 빵 수량</span>
                 <strong>{totalQuantity}개</strong>
               </div>
